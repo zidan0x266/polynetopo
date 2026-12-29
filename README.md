@@ -191,6 +191,14 @@ print(sp.min_length, len(sp.paths))
 
 from graph_analysis.betweenness import SpatialBetweennessAnalysis  # needs the in-house build
 bc = SpatialBetweennessAnalysis.from_lammps("atrp_s1_sys1_0.data").run()
+
+from graph_analysis.hbond import HBondConfig, HBondNetworkAnalysis
+hb = HBondNetworkAnalysis.from_repeated_molecules(
+    coords, box_lengths, n_molecules=128, atoms_per_molecule=134,
+    local_donors={"NH": nh_pairs, "OH": oh_pairs}, local_acceptors=acc_indices,
+    local_bonds=bond_pairs, config=HBondConfig(r_da_cut=3.5, angle_dha_min_deg=150.0),
+).run()
+hb_network = hb.to_polymer_network()  # plugs into NetworkAnalysisPipeline / LoopAnalyzer
 ```
 
 See [`src/README.md`](src/README.md) for the full CLI reference and complete public API.
@@ -207,6 +215,7 @@ src/graph_analysis/
     pipeline.py       NetworkAnalysisPipeline - runs all of the above in one pass
     shortest_path.py  PeriodicShortestPathAnalysis - shortest paths across the boundary
     betweenness.py    SpatialBetweennessAnalysis - native GEBC/OBC/DBC (needs vendor/)
+    hbond.py          HBondNetworkAnalysis - periodic H-bond network topology & percolation
     cli.py            command-line entry point (--function topology/shortest-path/betweenness)
 examples/           data/ plus example_1, example_2, example_3 (see below)
 tests/              pytest suite (see Tests)

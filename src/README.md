@@ -235,3 +235,8 @@ Public API by module:
 - `graph_analysis.betweenness`: `SpatialBetweennessAnalysis`, `AnalysisConfig`,
   `CentralityResult`, `ValidationReport`, `CentralityValidationError`, and re-exports of
   the `lammps` names above.
+- `graph_analysis.hbond`: `HBondNetworkAnalysis`, `HBondConfig`, `HBondSiteSpec`,
+  `HBondResult`, `unwrap_molecules`. Computes donor-labeled intra/inter H-bond fractions,
+  giant cluster $P_\infty$, susceptibility $\chi$, exact BFS image-vector PBC percolation
+  (with wrapped axes), and exports a molecule-level `PolymerNetwork` via
+  `HBondResult.to_polymer_network()`.
