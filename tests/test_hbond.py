@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import igraph  # noqa: F401  (must precede numpy/networkx per package convention)
 import numpy as np
 import pytest
@@ -11,6 +13,7 @@ from graph_analysis.hbond import (
     HBondConfig,
     HBondNetworkAnalysis,
     HBondSiteSpec,
+    _is_independent_period,
     unwrap_molecules,
 )
 
@@ -81,6 +84,7 @@ def test_intra_vs_inter_labels_and_geometric_cutoffs() -> None:
     assert res.p_inf == 1.0
     assert not res.percolates_pbc
     assert res.percolation_axes == (False, False, False)
+    assert res.percolation_dimension == 0
     assert res.mean_inter_degree == 1.0
     assert res.mean_bridge_multiplicity == 1.0
     assert res.chi_susceptibility == 0.0
@@ -128,6 +132,7 @@ def test_pbc_split_dimer_does_not_falsely_percolate_when_unwrapped() -> None:
     assert fixed.mean_bridge_multiplicity == 2.0
     assert fixed.percolates_pbc is False
     assert fixed.percolation_axes == (False, False, False)
+    assert fixed.percolation_dimension == 0
 
 
 def test_1d_and_2d_periodic_percolation_axes() -> None:
@@ -152,6 +157,7 @@ def test_1d_and_2d_periodic_percolation_axes() -> None:
     ).run()
     assert res_1d.percolates_pbc is True
     assert res_1d.percolation_axes == (True, False, False)
+    assert res_1d.percolation_dimension == 1
     assert res_1d.p_inf == 1.0
     assert res_1d.mean_inter_degree == 2.0
 
@@ -182,8 +188,130 @@ def test_1d_and_2d_periodic_percolation_axes() -> None:
     ).run()
     assert res_2d.percolates_pbc is True
     assert res_2d.percolation_axes == (True, True, False)
+    assert res_2d.percolation_dimension == 2
     assert res_2d.p_inf == 1.0
     assert res_2d.mean_inter_degree == 4.0
+
+
+X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+
+
+def _directional_system(
+    molecules: list[tuple[tuple[float, float, float], list[tuple[int, int, int]]]],
+) -> tuple[np.ndarray, np.ndarray, HBondSiteSpec, np.ndarray]:
+    """Build molecules that each donate one H-bond along every listed direction.
+
+    A molecule at ``p`` has a D-H pair per direction and one acceptor just behind ``p``.
+    Returns ``(coordinates, molecule_ids, sites, bonds)``.
+    """
+    coords: list[np.ndarray] = []
+    mol_ids: list[int] = []
+    donors: list[tuple[int, int]] = []
+    acceptors: list[int] = []
+    bonds: list[tuple[int, int]] = []
+    for mol, (position, directions) in enumerate(molecules):
+        p = np.array(position, dtype=float)
+        first = len(coords)
+        acceptor = first + 2 * len(directions)
+        for k, direction in enumerate(directions):
+            u = np.array(direction, dtype=float)
+            u /= np.linalg.norm(u)
+            d = first + 2 * k
+            coords.extend([p + 0.1 * u, p + 1.1 * u])
+            donors.append((d, d + 1))
+            bonds.extend([(d, d + 1), (d, acceptor)])
+        back = np.sum(np.array(directions, dtype=float), axis=0)
+        coords.append(p - 0.1 * back / np.linalg.norm(back))
+        acceptors.append(acceptor)
+        mol_ids.extend([mol] * (2 * len(directions) + 1))
+    sites = HBondSiteSpec(donors={"NH": np.array(donors)}, acceptors=np.array(acceptors))
+    return np.array(coords), np.array(mol_ids), sites, np.array(bonds)
+
+
+# name -> (molecules, cubic box length, percolation_axes, percolation_dimension)
+PERCOLATION_CASES = {
+    "isolated": ([((5.0, 5.0, 5.0), [X])], 10.0, (False, False, False), 0),
+    "finite chain": (
+        [((1.0 + 3.0 * k, 5.0, 5.0), [X]) for k in range(3)],
+        20.0,
+        (False, False, False),
+        0,
+    ),
+    "chain along x": (
+        [((1.0 + 3.0 * k, 5.0, 5.0), [X]) for k in range(3)],
+        9.0,
+        (True, False, False),
+        1,
+    ),
+    "diagonal chain": (
+        [((1.0 + 2.0 * k,) * 3, [(1, 1, 1)]) for k in range(3)],
+        6.0,
+        (True, True, True),
+        1,
+    ),
+    "three unconnected chains": (
+        [((1.0 + 3.0 * k, 1.0, 1.0), [X]) for k in range(3)]
+        + [((5.0, 1.0 + 3.0 * k, 4.0), [Y]) for k in range(3)]
+        + [((2.0, 6.0, 1.0 + 3.0 * k), [Z]) for k in range(3)],
+        9.0,
+        (True, True, True),
+        1,
+    ),
+    "3D grid": (
+        [
+            ((1.0 + 3.0 * i, 1.0 + 3.0 * j, 1.0 + 3.0 * k), [X, Y, Z])
+            for i in range(3)
+            for j in range(3)
+            for k in range(3)
+        ],
+        9.0,
+        (True, True, True),
+        3,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", PERCOLATION_CASES)
+def test_percolation_dimension(case: str) -> None:
+    """Counts independent periods within one cluster, unlike the per-axis wrap flags."""
+    molecules, length, axes, dimension = PERCOLATION_CASES[case]
+    coords, mol_ids, sites, bonds = _directional_system(molecules)
+    res = HBondNetworkAnalysis(coords, np.full(3, length), mol_ids, sites, bonds=bonds).run()
+
+    assert res.percolation_axes == axes
+    assert res.percolation_dimension == dimension
+    assert res.percolates_pbc == (res.percolation_dimension >= 1)
+    summary = json.loads(json.dumps(res.summary()))
+    assert summary["percolation_dimension"] == dimension
+
+
+@pytest.mark.parametrize("case", PERCOLATION_CASES)
+def test_percolation_dimension_ignores_labels_and_origin(case: str) -> None:
+    """Permuting molecule IDs and translating the wrapped system leaves the result unchanged."""
+    molecules, length, axes, dimension = PERCOLATION_CASES[case]
+    coords, mol_ids, sites, bonds = _directional_system(molecules)
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        new_ids = rng.permutation(len(molecules))
+        shifted = np.mod(coords + rng.uniform(0.0, length, size=3), length)
+        res = HBondNetworkAnalysis(
+            shifted, np.full(3, length), new_ids[mol_ids], sites, bonds=bonds
+        ).run()
+        assert res.percolation_dimension == dimension
+        assert res.percolation_axes == axes
+        assert res.percolates_pbc == (dimension >= 1)
+
+
+def test_independent_periods_match_matrix_rank() -> None:
+    """The incremental integer basis has the same size as the rank of all periods."""
+    rng = np.random.default_rng(0)
+    for _ in range(500):
+        vectors = rng.integers(-2, 3, size=(int(rng.integers(1, 7)), 3))
+        basis: list[tuple[int, int, int]] = []
+        for x, y, z in vectors.tolist():
+            if _is_independent_period(basis, (x, y, z)):
+                basis.append((x, y, z))
+        assert len(basis) == np.linalg.matrix_rank(vectors)
 
 
 def test_polydisperse_molecules_and_polymer_network_bridge() -> None:

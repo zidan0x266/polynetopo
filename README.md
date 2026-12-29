@@ -198,6 +198,7 @@ hb = HBondNetworkAnalysis.from_repeated_molecules(
     local_donors={"NH": nh_pairs, "OH": oh_pairs}, local_acceptors=acc_indices,
     local_bonds=bond_pairs, config=HBondConfig(r_da_cut=3.5, angle_dha_min_deg=150.0),
 ).run()
+print(hb.percolation_dimension)  # 0 none, 1 string, 2 sheet, 3 network spanning the box in 3D
 hb_network = hb.to_polymer_network()  # plugs into NetworkAnalysisPipeline / LoopAnalyzer
 ```
 

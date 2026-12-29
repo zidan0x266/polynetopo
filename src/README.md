@@ -238,5 +238,17 @@ Public API by module:
 - `graph_analysis.hbond`: `HBondNetworkAnalysis`, `HBondConfig`, `HBondSiteSpec`,
   `HBondResult`, `unwrap_molecules`. Computes donor-labeled intra/inter H-bond fractions,
   giant cluster $P_\infty$, susceptibility $\chi$, exact BFS image-vector PBC percolation
-  (with wrapped axes), and exports a molecule-level `PolymerNetwork` via
-  `HBondResult.to_polymer_network()`.
+  (with wrapped axes and periodic dimension), and exports a molecule-level `PolymerNetwork`
+  via `HBondResult.to_polymer_network()`.
+  - `percolation_dimension` is the largest number of independent periodic directions in any
+    single cluster: 0 none, 1 string, 2 sheet, 3 network. Dimension 3 is the gel-point
+    criterion of Livraghi et al. (*J. Chem. Theory Comput.* 2021, 17, 6449,
+    [doi:10.1021/acs.jctc.1c00423](https://doi.org/10.1021/acs.jctc.1c00423)), applied here to
+    hydrogen-bonded molecules.
+  - `percolates_pbc` and `percolation_axes` only say that something wraps the box. A single
+    chain along the box diagonal wraps all three axes but has dimension 1.
+  - Pass the covalent `bonds`, or whole molecules; otherwise molecules split across the
+    boundary can create false periods.
+  - The dimension describes one frame. Hydrogen bonds are transient, so dimension 3 in a frame
+    is not evidence of a permanent gel, and the conversion at which it first appears depends
+    on box size and varies between replicas.
