@@ -8,11 +8,21 @@ coordinates in a 3D orthorhombic periodic box, separating:
   intermolecular chain bridges (donor and acceptor on distinct molecules),
 - giant connected component fraction ``p_inf``, cluster susceptibility ``chi``,
   mean intermolecular neighbor degree, and bridge multiplicity,
-- exact periodic boundary percolation (and wrapped axes) via BFS image vectors.
+- exact periodic boundary percolation (wrapped axes and periodic dimension) via BFS
+  image vectors.
+
+``percolation_dimension`` is the largest number of linearly independent periods in any
+single cluster: 0 (no wrapping), 1 (string), 2 (sheet) or 3 (network spanning the box in
+three dimensions). A cluster with dimension 3 is the gel-point criterion of Livraghi et al.,
+J. Chem. Theory Comput. 2021, 17, 6449 (doi:10.1021/acs.jctc.1c00423), applied here to
+hydrogen-bonded molecules. ``percolates_pbc`` and ``percolation_axes`` do not show this: one
+chain along the box diagonal wraps all three axes but has dimension 1. The value describes
+one frame. Hydrogen bonds are transient, so dimension 3 in a frame is not evidence of a
+permanent gel, and the conversion at which it first appears depends on the box size.
 
 Molecules split across periodic boundaries can be reconstructed from their
 covalent bond graph via :func:`unwrap_molecules` before analysis; this prevents
-spurious image-shift mismatches when computing periodic percolation.
+spurious image-shift mismatches when computing periodic percolation, including its dimension.
 
 The resulting intermolecular bridge graph can be converted to a
 :class:`graph_analysis.PolymerNetwork` via :meth:`HBondResult.to_polymer_network`
@@ -43,6 +53,29 @@ def _minimum_image_and_shift(
     """Orthorhombic minimum-image displacement and integer PBC shift."""
     shifts = np.rint(delta_xyz / box_lengths).astype(np.int64)
     return delta_xyz - shifts * box_lengths, shifts
+
+
+def _is_independent_period(
+    basis: Sequence[tuple[int, int, int]], period: tuple[int, int, int]
+) -> bool:
+    """Whether ``period`` is linearly independent of ``basis`` (exact integer arithmetic).
+
+    ``basis`` must hold at most three linearly independent vectors.
+    """
+    if len(basis) == 3:
+        return False
+    if not basis:
+        return any(period)
+    a = basis[0]
+    b = period if len(basis) == 1 else basis[1]
+    cross = (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+    if len(basis) == 1:
+        return any(cross)
+    return cross[0] * period[0] + cross[1] * period[1] + cross[2] * period[2] != 0
 
 
 def unwrap_molecules(
@@ -188,7 +221,13 @@ class HBondSiteSpec:
 
 @dataclass(frozen=True, slots=True)
 class HBondResult:
-    """Frame-level hydrogen-bond partitioning, cluster topology, and PBC percolation metrics."""
+    """Frame-level hydrogen-bond partitioning, cluster topology, and PBC percolation metrics.
+
+    ``percolates_pbc`` is true if any cluster wraps the box, and ``percolation_axes`` marks the
+    axes wrapped by at least one cluster. ``percolation_dimension`` (0 to 3) is the largest
+    number of linearly independent periods in any single cluster; only 3 means a network that
+    spans the box in three dimensions.
+    """
 
     n_molecules: int
     molecule_ids: IntArray
@@ -205,6 +244,7 @@ class HBondResult:
     mean_bridge_multiplicity: float
     chi_susceptibility: float
     pair_counts: dict[tuple[int, int], int]
+    percolation_dimension: int
 
     def to_polymer_network(self, min_bridges: int = 1) -> PolymerNetwork:
         """Build an undirected molecule-level :class:`PolymerNetwork` from intermolecular H-bonds.
@@ -234,6 +274,7 @@ class HBondResult:
             "p_inf": round(self.p_inf, 6),
             "percolates_pbc": self.percolates_pbc,
             "percolation_axes": list(self.percolation_axes),
+            "percolation_dimension": self.percolation_dimension,
             "mean_inter_degree": round(self.mean_inter_degree, 6),
             "mean_bridge_multiplicity": round(self.mean_bridge_multiplicity, 6),
             "chi_susceptibility": round(self.chi_susceptibility, 6),
@@ -444,6 +485,7 @@ class HBondNetworkAnalysis:
         visited: dict[int, tuple[int, int, int]] = {}
         comp_sizes: list[int] = []
         wrap_axes = [False, False, False]
+        percolation_dimension = 0
 
         for start_arr in unique_mols:
             start = int(start_arr)
@@ -452,6 +494,7 @@ class HBondNetworkAnalysis:
             queue: deque[tuple[int, tuple[int, int, int]]] = deque([(start, (0, 0, 0))])
             visited[start] = (0, 0, 0)
             size = 0
+            periods: list[tuple[int, int, int]] = []
             while queue:
                 u, img_u = queue.popleft()
                 size += 1
@@ -465,7 +508,11 @@ class HBondNetworkAnalysis:
                         for axis in range(3):
                             if img_v[axis] != prev[axis]:
                                 wrap_axes[axis] = True
+                        period = (img_v[0] - prev[0], img_v[1] - prev[1], img_v[2] - prev[2])
+                        if _is_independent_period(periods, period):
+                            periods.append(period)
             comp_sizes.append(size)
+            percolation_dimension = max(percolation_dimension, len(periods))
 
         percolation_axes = (wrap_axes[0], wrap_axes[1], wrap_axes[2])
         percolates_pbc = any(percolation_axes)
@@ -527,4 +574,5 @@ class HBondNetworkAnalysis:
             mean_bridge_multiplicity=mean_mult,
             chi_susceptibility=chi,
             pair_counts=dict(pair_counts),
+            percolation_dimension=percolation_dimension,
         )
